@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .agent_registry import AgentDefinition, AgentRegistry
+from .agent_registry import AgentCapabilities, AgentDefinition, AgentRegistry
 from .agents import (
     ANALYST_AGENT_PROFILE,
     ANALYST_AGENT_PROMPT,
@@ -15,6 +15,8 @@ from .artifacts import ArtifactStore
 from .knowledge import SQLiteKnowledgeBase
 from .memory import SQLiteAgentMemory
 from .models import create_model
+from .plan_service import PlanService, PlanServiceLimits
+from .plan_store import SQLitePlanStore
 from .runtime import AgentRuntime
 from .runtime_history import SQLiteRuntimeHistory
 from .sandbox_files import SandboxFiles
@@ -36,9 +38,14 @@ class Application:
     analytics: DataAnalysisService
     registry: AgentRegistry
     runtime: AgentRuntime
+    plan_store: SQLitePlanStore
+    plans: PlanService
 
     async def delete_chat(self, chat_id: str) -> None:
         """Delete application state owned by one Chat."""
+        for thread_id in await self.plan_store.list_chat_execution_thread_ids(chat_id):
+            await self.memory.delete_thread(thread_id)
+        await self.plan_store.delete_chat(chat_id)
         await self.history.delete_chat(chat_id)
         await self.memory.delete_thread(chat_id)
         # Remove source files/artifacts before the RAG index so a concurrent or
@@ -48,6 +55,7 @@ class Application:
 
     async def close(self) -> None:
         self.registry.clear()
+        await self.plan_store.close()
         await self.history.close()
         await self.memory.close()
 
@@ -104,7 +112,23 @@ def create_application() -> Application:
             model_factory=create_model,
             system_prompt=ANALYST_AGENT_PROMPT,
             tools_factory=analyst_tools,
+            capabilities=AgentCapabilities(plan_mode=True),
         )
+    )
+
+    runtime = AgentRuntime(registry, history)
+    plan_store = SQLitePlanStore(settings.plans_db)
+    plans = PlanService(
+        registry,
+        runtime,
+        plan_store,
+        artifacts=artifacts,
+        limits=PlanServiceLimits(
+            max_steps=settings.plan_max_steps,
+            max_tool_calls_per_step=settings.plan_max_tool_calls,
+            wall_timeout_seconds=settings.plan_timeout_seconds,
+        ),
+        evaluate_reasoning=True,
     )
 
     return Application(
@@ -116,5 +140,7 @@ def create_application() -> Application:
         knowledge=knowledge,
         analytics=analytics,
         registry=registry,
-        runtime=AgentRuntime(registry, history),
+        runtime=runtime,
+        plan_store=plan_store,
+        plans=plans,
     )
