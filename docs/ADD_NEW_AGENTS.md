@@ -132,6 +132,7 @@ class AgentDefinition:
     model_factory: ModelFactory
     system_prompt: str
     tools_factory: ToolFactory | None = None
+    capabilities: AgentCapabilities = field(default_factory=AgentCapabilities)
 ```
 
 Она разделяет две части агента.
@@ -577,6 +578,35 @@ registry.register(
 Этого достаточно, чтобы новый агент появился в Chainlit UI.
 
 `app.py` изменять не нужно.
+
+## Опционально: включить Plan Mode
+
+Plan Mode подключается декларативно и не требует собственного planner,
+runtime или UI для нового агента:
+
+```python
+from local_agent_chat.agent_registry import AgentCapabilities
+
+AgentDefinition(
+    profile=RESEARCH_AGENT_PROFILE,
+    build=build_langchain_agent,
+    model_factory=create_model,
+    system_prompt=RESEARCH_AGENT_PROMPT,
+    tools_factory=research_tools,
+    capabilities=AgentCapabilities(plan_mode=True),
+)
+```
+
+Значение по умолчанию — `False`, поэтому существующие агенты продолжают
+работать по прежнему пути. После включения в настройках чата появляется switch
+Plan Mode. Общий `PlanService` получает системный prompt и фактические tools из
+`AgentRegistry`; копировать логику планирования в prompt агента не нужно.
+
+Чтобы шаг можно было проверить независимо от текста модели, tools должны
+возвращать однозначный результат, а создаваемые файлы — проходить через общий
+`ArtifactStore`. Планировщик не может объявить tool, которого нет в
+`tools_factory`. Analyst — первая постоянная интеграция; General остаётся с
+capability по умолчанию и тем самым проверяет неизменённый обычный режим.
 
 ---
 
