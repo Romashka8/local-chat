@@ -23,6 +23,16 @@ class ChatBinding:
     memory_thread_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class ToolObservation:
+    """A completed tool call observed from the actual LangGraph stream."""
+
+    call_id: str
+    name: str
+    content: str
+    status: str
+
+
 class AgentRuntime:
     """Application-level execution boundary for all chat agents."""
 
@@ -37,6 +47,25 @@ class AgentRuntime:
             raise RuntimeError(f"Another Turn is already running for this Chat")
         return lock
 
+    async def recent_context(
+        self,
+        binding: ChatBinding,
+        *,
+        limit: int = 12,
+        max_chars: int = 12_000,
+    ) -> str:
+        """Read bounded persisted conversation context without running the agent."""
+        graph = await self._registry.get(binding.agent_id)
+        snapshot = await graph.aget_state(
+            {"configurable": {"thread_id": binding.memory_thread_id}}
+        )
+        messages = list((snapshot.values or {}).get("messages", []))[-limit:]
+        rendered: list[str] = []
+        for message in messages:
+            role = getattr(message, "type", message.__class__.__name__)
+            rendered.append(f"{role}: {_message_text(message)}")
+        return "\n\n".join(rendered)[-max_chars:]
+
     async def run(
         self,
         binding: ChatBinding,
@@ -44,7 +73,8 @@ class AgentRuntime:
         *,
         selected_tool: str | None = None,
         temperature: float | None = None,
-        on_tool_result: Callable[[str, str], Awaitable[None]] | None = None,
+        on_tool_result: Callable[[ToolObservation], Awaitable[None]] | None = None,
+        record_history: bool = True,
     ) -> str:
         async with self._enter_thread(binding.memory_thread_id):
             graph = await self._registry.get(
@@ -77,7 +107,14 @@ class AgentRuntime:
                             msg_id = str(msg.id or msg.tool_call_id)
                             if msg_id not in seen_tool_ids:
                                 seen_tool_ids.add(msg_id)
-                                await on_tool_result(msg.name or "tool", _message_text(msg))
+                                await on_tool_result(
+                                    ToolObservation(
+                                        call_id=msg_id,
+                                        name=msg.name or "tool",
+                                        content=_message_text(msg),
+                                        status=str(getattr(msg, "status", None) or "success"),
+                                    )
+                                )
                 if result is None:
                     raise RuntimeError("Agent stream produced no state")
 
@@ -86,19 +123,20 @@ class AgentRuntime:
             # Cross-chat retrieval history is an auxiliary index over successful
             # turns. A failure to update it must not hide an answer whose LangGraph
             # state has already been checkpointed successfully.
-            try:
-                await self._history.append_turn(
-                    user_id=binding.user_id,
-                    chat_id=binding.chat_id,
-                    agent_id=binding.agent_id,
-                    user_text=text,
-                    assistant_text=response,
-                )
-            except Exception:
-                logger.exception(
-                    "Failed to persist runtime turn for cross-chat retrieval: chat=%s",
-                    binding.chat_id,
-                )
+            if record_history:
+                try:
+                    await self._history.append_turn(
+                        user_id=binding.user_id,
+                        chat_id=binding.chat_id,
+                        agent_id=binding.agent_id,
+                        user_text=text,
+                        assistant_text=response,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Failed to persist runtime turn for cross-chat retrieval: chat=%s",
+                        binding.chat_id,
+                    )
 
             return response
 
