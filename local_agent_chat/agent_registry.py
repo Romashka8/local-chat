@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -26,6 +26,21 @@ class AgentProfile:
 
 
 @dataclass(frozen=True, slots=True)
+class AgentCapabilities:
+    """Optional application services supported by an agent definition."""
+
+    plan_mode: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ToolDescriptor:
+    """Presentation-safe tool metadata supplied to the universal planner."""
+
+    name: str
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
 class AgentDefinition:
     """Declarative definition used to build one reusable agent graph."""
 
@@ -34,6 +49,7 @@ class AgentDefinition:
     model_factory: ModelFactory
     system_prompt: str
     tools_factory: ToolFactory | None = None
+    capabilities: AgentCapabilities = field(default_factory=AgentCapabilities)
 
     @property
     def id(self) -> str:
@@ -83,10 +99,10 @@ class AgentRegistry:
     def profiles(self) -> tuple[AgentProfile, ...]:
         return tuple(definition.profile for definition in self._definitions.values())
 
-    def has(self, agent_id: str) -> AgentProfile:
+    def has(self, agent_id: str) -> bool:
         return agent_id in self._definitions
 
-    def profile(self, agent_id: str) -> Any:
+    def profile(self, agent_id: str) -> AgentProfile:
         definition = self._definitions.get(agent_id)
         if definition is None:
             raise KeyError(f"Unknown agent: {agent_id}")
@@ -100,6 +116,41 @@ class AgentRegistry:
         if definition.tools_factory is None:
             return ()
         return tuple(tool.name for tool in definition.tools_factory())
+
+    def supports_plan_mode(self, agent_id: str) -> bool:
+        definition = self._definitions.get(agent_id)
+        if definition is None:
+            raise KeyError(f"Unknown agent: {agent_id}")
+        return definition.capabilities.plan_mode
+
+    def tool_descriptors(self, agent_id: str) -> tuple[ToolDescriptor, ...]:
+        definition = self._definitions.get(agent_id)
+        if definition is None:
+            raise KeyError(f"Unknown agent: {agent_id}")
+        tools = definition.tools_factory() if definition.tools_factory else ()
+        return tuple(
+            ToolDescriptor(name=tool.name, description=(tool.description or "").strip())
+            for tool in tools
+        )
+
+    def system_prompt(self, agent_id: str) -> str:
+        definition = self._definitions.get(agent_id)
+        if definition is None:
+            raise KeyError(f"Unknown agent: {agent_id}")
+        return definition.system_prompt
+
+    def create_model(
+        self, agent_id: str, *, temperature: float | None = None
+    ) -> BaseChatModel:
+        definition = self._definitions.get(agent_id)
+        if definition is None:
+            raise KeyError(f"Unknown agent: {agent_id}")
+        model = definition.model_factory()
+        if temperature is not None:
+            if not 0 <= temperature <= 1:
+                raise ValueError("Temperature must be in [0, 1]")
+            model = model.model_copy(update={"temperature": round(float(temperature), 1)})
+        return model
 
     async def get(self, agent_id: str, *, selected_tool: str | None = None, temperature: float | None = None) -> Any:
         """Reuse a graph per (agent, tool mode), sharing the same checkpointer."""
@@ -144,10 +195,8 @@ class AgentRegistry:
                 )
 
             checkpointer = await self._checkpointer_provider()
-            model = definition.model_factory()
-            if temperature is not None:
-                # A per-graph model copy avoids cross-chat race conditions.
-                model = model.model_copy(update={"temperature": temperature})
+            # A per-graph model copy avoids cross-chat race conditions.
+            model = self.create_model(agent_id, temperature=temperature)
             graph = definition.build(
                 agent_id=definition.id,
                 model=model,
