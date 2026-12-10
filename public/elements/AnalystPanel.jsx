@@ -43,14 +43,14 @@ export default function AnalystPanel() {
   return (
     <div className="w-full max-w-2xl rounded-xl border border-border bg-card p-4 text-card-foreground shadow-sm">
       <div className="mb-4 flex items-center justify-between gap-2">
-        <div className="font-semibold text-base">Analyst · панель управления</div>
+        <div className="font-semibold text-base">Аналитик · панель управления</div>
         <span className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">Настройки этого чата</span>
       </div>
       <div className="grid gap-4">
         <label className="block space-y-2">
           <span className="text-sm font-medium">Выбрать инструмент</span>
           <select
-            aria-label="Analyst tool"
+            aria-label="Инструмент аналитика"
             value={tool}
             onChange={(event) => setTool(event.target.value)}
             disabled={auto || busy}
@@ -64,20 +64,20 @@ export default function AnalystPanel() {
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-sm font-medium">Автоматический выбор инструментов</div>
-            <div className="text-xs text-muted-foreground">Все tools доступны модели при Auto</div>
+            <div className="text-xs text-muted-foreground">В автоматическом режиме модели доступны все инструменты</div>
           </div>
-          <Switch checked={auto} onCheckedChange={setAuto} disabled={busy} aria-label="Auto tool selection" />
+          <Switch checked={auto} onCheckedChange={setAuto} disabled={busy} aria-label="Автоматический выбор инструментов" />
         </div>
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-sm font-medium">Показывать вызовы инструментов</div>
-            <div className="text-xs text-muted-foreground">Показывать выполненные tools как Chainlit Steps</div>
+            <div className="text-xs text-muted-foreground">Показывать выполненные вызовы отдельными шагами</div>
           </div>
-          <Switch checked={steps} onCheckedChange={setSteps} disabled={busy} aria-label="Show tool calls" />
+          <Switch checked={steps} onCheckedChange={setSteps} disabled={busy} aria-label="Показывать вызовы инструментов" />
         </div>
         <div className="space-y-3">
           <div className="flex justify-between text-sm font-medium">
-            <span>Temperature</span><span>{Number(temperature).toFixed(1)}</span>
+            <span>Вариативность ответа</span><span>{Number(temperature).toFixed(1)}</span>
           </div>
           <input
             type="range"
@@ -85,7 +85,7 @@ export default function AnalystPanel() {
             min="0" max="1" step="0.1"
             onChange={(event) => setTemperature(Number(event.target.value))}
             disabled={busy}
-            aria-label="Temperature"
+            aria-label="Вариативность ответа"
             className="w-full cursor-pointer accent-primary"
           />
         </div>
